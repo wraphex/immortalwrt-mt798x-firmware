@@ -1,0 +1,140 @@
+#
+# Build one target's firmware. The target directory carries the source tree, the
+# .config and every hook, so nothing here is device specific; all the work lives
+# in scripts/.
+#
+name: Build firmware
+
+on:
+  # Invoked by check-upstream.yml, once per target that needs a rebuild
+  workflow_call:
+    inputs:
+      target:
+        description: 'Target directory to build (e.g. rax3000m)'
+        required: true
+        type: string
+      upstream_tag:
+        description: 'Upstream version marker for this build (source SHA + core version)'
+        required: true
+        type: string
+
+  # Manual run; enable ssh to get a tmate session inside the runner
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target directory to build'
+        required: true
+        default: rax3000m
+      ssh:
+        description: 'Open a tmate SSH session'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  TZ: Asia/Shanghai
+  TARGET_DIR: ${{ inputs.target }}
+
+jobs:
+  build:
+    # Pinned on purpose: OpenWrt's apt prerequisites follow the image, and a
+    # rolling ubuntu-latest has silently broken this list before (24.04 dropped
+    # python2.7 and libncurses5-dev). 22.04 is deprecated and retires 2027-04-17.
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Lint shell scripts
+        run: |
+          command -v shellcheck >/dev/null || {
+            sudo apt-get -qq update && sudo apt-get -qq install -y shellcheck
+          }
+          files=(scripts/*.sh common/*.sh)
+          for f in rax3000m/customize.sh rax3000m/*/customize.sh; do [ -e "$f" ] || continue; files+=("$f"); done
+          shellcheck -S warning "${files[@]}"
+
+      - name: Load target
+        run: bash scripts/load-target.sh
+
+      - name: Set up the runner
+        run: bash scripts/setup-runner.sh
+
+      - name: Fetch the upstream source
+        run: bash scripts/fetch-upstream.sh
+
+      - name: Collect provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/collect-provenance.sh
+
+      - name: Install feeds
+        run: bash scripts/install-feeds.sh
+
+      - name: Install local packages
+        run: bash scripts/install-local-packages.sh
+
+      - name: Resolve local package versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/resolve-local-packages.sh
+
+      - name: Apply the target config
+        run: bash scripts/apply-config.sh
+
+      - name: SSH into the runner
+        if: inputs.ssh == 'true'
+        uses: mxschmitt/action-tmate@v3
+
+      - name: Download packages
+        run: |
+          cd openwrt
+          make defconfig
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Compile the firmware
+        id: compile
+        run: bash scripts/compile.sh
+
+      - name: Pack the firmware
+        id: pack
+        if: steps.compile.outputs.status == 'success' && !cancelled()
+        run: bash scripts/pack-firmware.sh
+
+      - name: Upload the firmware artifact
+        if: steps.pack.outputs.status == 'success' && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.DISTRIB_SLUG }}-${{ env.LINUX_SLUG }}-${{ env.DEVICE_SLUG }}${{ env.FILE_DATE }}
+          path: ${{ env.FIRMWARE }}
+
+      - name: Write the release notes
+        id: release
+        if: steps.pack.outputs.status == 'success' && !cancelled()
+        env:
+          TRIGGER: ${{ github.event_name }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          ACTOR: ${{ github.actor }}
+        run: bash scripts/release-notes.sh
+
+      - name: Publish the release
+        if: steps.release.outputs.status == 'success' && !cancelled()
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.release.outputs.release_tag }}
+          body_path: release.txt
+          files: ${{ env.FIRMWARE }}/*
+
+      - name: Delete old workflow runs
+        uses: Mattraks/delete-workflow-runs@v2.1.1
+        with:
+          retain_days: 1
+          keep_minimum_runs: 3

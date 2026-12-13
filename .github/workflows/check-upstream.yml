@@ -1,0 +1,45 @@
+#
+# Every Friday: look at each target (any top level directory with a target.env)
+# and start a build only for those whose latest release was built from a
+# different upstream commit or core version.
+#
+name: Check Upstream
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Every Friday 18:00 Beijing time (= 10:00 UTC)
+    - cron: '0 10 * * 5'
+
+permissions:
+  contents: write
+  actions: write # releases and run cleanup happen in the called build workflow
+
+jobs:
+  pending:
+    runs-on: ubuntu-latest
+    outputs:
+      pending: ${{ steps.decide.outputs.pending }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Decide which targets need a build
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/pending-targets.sh
+
+  build:
+    needs: pending
+    if: needs.pending.outputs.pending != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJson(needs.pending.outputs.pending) }}
+    uses: ./.github/workflows/build.yml
+    with:
+      target: ${{ matrix.item.target }}
+      upstream_tag: ${{ matrix.item.latest_tag }}
+    secrets: inherit

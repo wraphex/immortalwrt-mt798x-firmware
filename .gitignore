@@ -1,0 +1,9 @@
+# Local build leftovers (the repo only holds configuration and scripts)
+openwrt/
+dl/
+.cache/
+*.tar.gz
+release.txt
+upstream-changes.md
+repo-changes.md
+component-versions.md
