@@ -8,8 +8,8 @@ name: Check Upstream
 on:
   workflow_dispatch:
   schedule:
-    # Every Friday 18:00 Beijing time (= 10:00 UTC)
-    - cron: '0 10 * * 5'
+    # Every Friday 17:35 Beijing time (= 09:35 UTC)
+    - cron: '35 9 * * 5'
 
 permissions:
   contents: write
