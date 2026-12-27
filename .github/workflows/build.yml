@@ -17,6 +17,11 @@ on:
         description: 'Upstream version marker for this build (source SHA + core version)'
         required: true
         type: string
+      prerelease:
+        description: 'Mark the release as a pre-release'
+        required: false
+        type: boolean
+        default: true
 
   # Manual run; enable ssh to get a tmate session inside the runner
   workflow_dispatch:
@@ -29,6 +34,11 @@ on:
         description: 'Open a tmate SSH session'
         required: false
         default: 'false'
+      prerelease:
+        description: 'Mark the release as a pre-release'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -132,6 +142,7 @@ jobs:
           tag_name: ${{ steps.release.outputs.release_tag }}
           body_path: release.txt
           files: ${{ env.FIRMWARE }}/*
+          prerelease: ${{ inputs.prerelease }}
 
       - name: Delete old workflow runs
         uses: Mattraks/delete-workflow-runs@v2.1.1
